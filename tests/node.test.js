@@ -271,3 +271,36 @@ test('a saved report is uploaded to the folder, and a model report needs a model
 	});
 	await assert.rejects(run({ ...params, modelId: '' }, file), /Choose a model/);
 });
+
+test('overrides are sent once per element, with the chosen kind of ID', async () => {
+	const { ctx } = await run({
+		resource: 'classification',
+		operation: 'set',
+		idType: 'speckle_id',
+		elementIds: 'a, b',
+		ifcClass: 'IfcWall',
+		category: 'Walls',
+	});
+	assert.deepStrictEqual(ctx.requests[0].body, [
+		{ speckle_id: 'a', ifc_class: 'IfcWall', category: 'Walls' },
+		{ speckle_id: 'b', ifc_class: 'IfcWall', category: 'Walls' },
+	]);
+});
+
+test('a transmittal is issued with the documents as a list and the due date as a day', async () => {
+	const { ctx } = await run({
+		resource: 'transmittal',
+		operation: 'issue',
+		documentIds: 'd1,d2',
+		recipients: ['u1'],
+		purposeCode: 'FI',
+		responseDue: '2027-01-05T00:00:00',
+	});
+	assert.deepStrictEqual(calls(ctx), ['POST /normalizer/projects/p1/transmittals']);
+	assert.deepStrictEqual(ctx.requests[0].body, {
+		doc_ids: ['d1', 'd2'],
+		recipient_guids: ['u1'],
+		purpose_code: 'FI',
+		response_due: '2027-01-05',
+	});
+});

@@ -10,11 +10,13 @@ import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workf
 
 import { handlers } from './actions';
 import { clashProperties, idsProperties } from './descriptions/check';
+import { classificationProperties } from './descriptions/classification';
 import { documentProperties } from './descriptions/document';
 import { drawingProperties } from './descriptions/drawing';
 import { issueProperties } from './descriptions/issue';
 import { modelProperties, projectProperties } from './descriptions/project';
 import { reportProperties } from './descriptions/report';
+import { transmittalProperties } from './descriptions/transmittal';
 import * as methods from './methods';
 
 export class ConvergeSpeckle implements INodeType {
@@ -39,6 +41,7 @@ export class ConvergeSpeckle implements INodeType {
 				noDataExpression: true,
 				options: [
 					{ name: 'Clash Check', value: 'clash' },
+					{ name: 'Classification', value: 'classification' },
 					{ name: 'Document', value: 'document' },
 					{ name: 'Drawing', value: 'drawing' },
 					{ name: 'IDS Check', value: 'ids' },
@@ -46,6 +49,7 @@ export class ConvergeSpeckle implements INodeType {
 					{ name: 'Model', value: 'model' },
 					{ name: 'Project', value: 'project' },
 					{ name: 'Report', value: 'report' },
+					{ name: 'Transmittal', value: 'transmittal' },
 				],
 				default: 'project',
 			},
@@ -56,6 +60,8 @@ export class ConvergeSpeckle implements INodeType {
 			...clashProperties,
 			...idsProperties,
 			...reportProperties,
+			...classificationProperties,
+			...transmittalProperties,
 			...issueProperties,
 		],
 	};
@@ -69,6 +75,8 @@ export class ConvergeSpeckle implements INodeType {
 		loadOptions: {
 			getIdsFiles: methods.getIdsFiles,
 			getReportTypes: methods.getReportTypes,
+			getRecipients: methods.getRecipients,
+			getPurposeCodes: methods.getPurposeCodes,
 			getStoreys: methods.getStoreys,
 			getTopicTypes: methods.getTopicTypes,
 			getTopicStatuses: methods.getTopicStatuses,

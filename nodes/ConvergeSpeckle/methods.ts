@@ -104,6 +104,35 @@ export async function getReportTypes(
 	);
 }
 
+export async function getRecipients(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const project = current(this, 'projectId');
+	if (!project) return [];
+	const rows = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/projects/${project}/transmittals/recipients`,
+	)) as IDataObject[];
+	return rows.map((r) => ({ name: `${r.name} (${r.email})`, value: String(r.guid) }));
+}
+
+export async function getPurposeCodes(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const project = current(this, 'projectId');
+	if (!project) return [];
+	const answer = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/projects/${project}/cde/purpose-codes`,
+	)) as IDataObject;
+	return (answer.codes as IDataObject[]).map((c) => ({
+		name: `${c.code} ${c.description}`,
+		value: String(c.code),
+	}));
+}
+
 /** The values a model allows for an issue field (BCF extensions). */
 async function extension(ctx: ILoadOptionsFunctions, key: string): Promise<INodePropertyOptions[]> {
 	const model = current(ctx, 'modelId');

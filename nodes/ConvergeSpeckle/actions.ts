@@ -277,6 +277,22 @@ async function generateReport(ctx: IExecuteFunctions, i: number): Promise<Result
 	});
 }
 
+/** A comma-separated field as a list. */
+const list = (ctx: IExecuteFunctions, i: number, name: string) =>
+	param<string>(ctx, i, name)
+		.split(',')
+		.map((value) => value.trim())
+		.filter(Boolean);
+
+const overrides = (ctx: IExecuteFunctions, i: number) =>
+	`${API}/models/${id(ctx, i, 'modelId')}/overrides`;
+
+const transmittals = (ctx: IExecuteFunctions, i: number) =>
+	`${API}/projects/${id(ctx, i, 'projectId')}/transmittals`;
+
+const oneTransmittal = (ctx: IExecuteFunctions, i: number) =>
+	`${transmittals(ctx, i)}/${id(ctx, i, 'transmittalId')}`;
+
 /** The pages of a BCF collection, up to the chosen limit. */
 async function collection(ctx: IExecuteFunctions, i: number, path: string): Promise<IDataObject[]> {
 	const limit = param<boolean>(ctx, i, 'returnAll') ? Infinity : param<number>(ctx, i, 'limit');
@@ -404,10 +420,7 @@ export const handlers: Record<string, Handler> = {
 			body: {
 				model_id: decodeURIComponent(id(ctx, i, 'modelId')),
 				...compareQuery(ctx, i),
-				clash_keys: param<string>(ctx, i, 'clashKeys')
-					.split(',')
-					.map((key) => key.trim())
-					.filter(Boolean),
+				clash_keys: list(ctx, i, 'clashKeys'),
 				...fields,
 				// A note is only stored when the server is told to.
 				...(fields.note ? { set_note: true } : {}),
@@ -436,6 +449,61 @@ export const handlers: Record<string, Handler> = {
 
 	'report:generate': generateReport,
 	'report:getTypes': (ctx) => convergeRequest(ctx, 'GET', `${API}/reports/types`),
+
+	'classification:getAll': async (ctx, i) =>
+		limited(ctx, i, await convergeRequest(ctx, 'GET', overrides(ctx, i))),
+	'classification:set': (ctx, i) => {
+		const idType = param<string>(ctx, i, 'idType');
+		const note = param<string>(ctx, i, 'note', '');
+		return convergeRequest(ctx, 'POST', overrides(ctx, i), {
+			body: list(ctx, i, 'elementIds').map((element) =>
+				compact({
+					[idType]: element,
+					ifc_class: param<string>(ctx, i, 'ifcClass').trim(),
+					category: param<string>(ctx, i, 'category').trim(),
+					note,
+				}),
+			) as unknown as IDataObject,
+		});
+	},
+	'classification:delete': (ctx, i) =>
+		convergeRequest(ctx, 'DELETE', `${overrides(ctx, i)}/${id(ctx, i, 'overrideId')}`),
+	'classification:apply': (ctx, i) =>
+		convergeRequest(ctx, 'POST', `${overrides(ctx, i)}/apply`),
+
+	'transmittal:getAll': async (ctx, i) => {
+		const answer = await convergeRequest(ctx, 'GET', transmittals(ctx, i));
+		return limited(ctx, i, (answer as IDataObject).transmittals as IDataObject[]);
+	},
+	'transmittal:get': (ctx, i) => convergeRequest(ctx, 'GET', oneTransmittal(ctx, i)),
+	'transmittal:getRecipients': (ctx, i) =>
+		convergeRequest(ctx, 'GET', `${transmittals(ctx, i)}/recipients`),
+	'transmittal:getPurposeCodes': async (ctx, i) => {
+		const path = `${API}/projects/${id(ctx, i, 'projectId')}/cde/purpose-codes`;
+		return ((await convergeRequest(ctx, 'GET', path)) as IDataObject).codes as IDataObject[];
+	},
+	'transmittal:issue': (ctx, i) =>
+		convergeRequest(ctx, 'POST', transmittals(ctx, i), {
+			body: compact({
+				doc_ids: list(ctx, i, 'documentIds'),
+				recipient_guids: param<string[]>(ctx, i, 'recipients'),
+				purpose_code: param<string>(ctx, i, 'purposeCode'),
+				message: param<string>(ctx, i, 'message', ''),
+				response_due: param<string>(ctx, i, 'responseDue', '').slice(0, 10),
+			}),
+		}),
+	'transmittal:acknowledge': (ctx, i) =>
+		convergeRequest(ctx, 'POST', `${oneTransmittal(ctx, i)}/acknowledge`),
+	'transmittal:download': (ctx, i) => {
+		const part = param<string>(ctx, i, 'part');
+		const tail =
+			part === 'item'
+				? `items/${param<number>(ctx, i, 'position')}`
+				: part === 'cover'
+					? 'cover.pdf'
+					: 'package.zip';
+		return fileResult(ctx, i, `${oneTransmittal(ctx, i)}/${tail}`, 'transmittal');
+	},
 
 	'issue:getAll': (ctx, i) => collection(ctx, i, topics(ctx, i)),
 	'issue:get': (ctx, i) => convergeRequest(ctx, 'GET', oneTopic(ctx, i)),

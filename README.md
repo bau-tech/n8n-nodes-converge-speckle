@@ -22,6 +22,8 @@ The node acts as that person, with their project roles.
 | Clash Check | Run, Get Job, Get Runs, Get Run, Review (accept or reopen) |
 | IDS Check | Upload File, Get Files, Run, Get Job, Get Latest Results |
 | Report | Generate (PDF, DOCX or XLSX; return the file or save it to Documents), Get Types |
+| Classification | Get Many, Set, Delete and Apply Overrides (the IFC class and category of elements) |
+| Transmittal | Get Many, Get, Get Recipients, Get Purpose Codes, Issue, Acknowledge, Download |
 | Issue | Add Comment, Create, Get, Get Comments, Get Many, Update |
 
 - Issues belong to a **model**, so issue operations ask for the project and then the model. The model list shows one entry per imported version, named by branch and date.
@@ -31,6 +33,8 @@ The node acts as that person, with their project roles.
 
 - **Clash Check → Run** takes one or more rules, each with a selector such as `IfcWall`, and can compare two models. With "One Item per Clash" each clash has a `clash_key` for **Review**.
 - **IDS files** belong to one model version.
+
+- **Transmittal → Issue** sends Shared or Published documents to project members, who are notified and by default emailed.
 
 ## Trigger
 
@@ -45,10 +49,6 @@ The node acts as that person, with their project roles.
 | New Notification | you get a new notification in Converge |
 
 The first check only takes stock. A change that is undone between two checks is not reported.
-
-## Not covered yet
-
-Transmittals.
 
 ## Develop
 
