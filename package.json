@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-converge-speckle",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "n8n community node for Converge (converge.ing, Speckle based): documents, drawings, clash and IDS checks, reports, transmittals and BCF issues",
 	"license": "MIT",
 	"author": {
