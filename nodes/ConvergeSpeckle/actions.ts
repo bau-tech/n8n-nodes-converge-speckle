@@ -1,11 +1,12 @@
 import type { IDataObject, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeOperationError, sleep } from 'n8n-workflow';
 
 import {
 	API,
 	BCF,
 	compact,
 	convergeRequest,
+	drawingsOf,
 	fileNameFrom,
 	listProjects,
 	multipartFile,
@@ -67,6 +68,94 @@ async function send(
 	return (typeof answer === 'string' ? JSON.parse(answer) : answer) as IDataObject;
 }
 
+/** Fetches a file and hands it on as binary data. */
+async function fileResult(
+	ctx: IExecuteFunctions,
+	i: number,
+	path: string,
+	fallbackName: string,
+): Promise<INodeExecutionData> {
+	const response = await convergeRequest(ctx, 'GET', path, {
+		json: false,
+		encoding: 'arraybuffer',
+		returnFullResponse: true,
+	});
+	const headers = response.headers as Record<string, string | undefined>;
+	const fileName = fileNameFrom(headers['content-disposition'], fallbackName);
+	const binary = await ctx.helpers.prepareBinaryData(
+		Buffer.from(response.body as ArrayBuffer),
+		fileName,
+		headers['content-type']?.split(';')[0],
+	);
+	return { json: { fileName }, binary: { [param<string>(ctx, i, 'outputField')]: binary } };
+}
+
+const drawings = (ctx: IExecuteFunctions, i: number) =>
+	`${API}/models/${id(ctx, i, 'modelId')}/drawings`;
+
+/** Waits for a drawing job, which Converge runs in the background. */
+async function finishedDrawings(
+	ctx: IExecuteFunctions,
+	i: number,
+	jobId: string,
+	seconds: number,
+): Promise<IDataObject> {
+	const path = `${drawings(ctx, i)}/${encodeURIComponent(jobId)}/status`;
+	const deadline = Date.now() + seconds * 1000;
+	for (;;) {
+		const job = (await convergeRequest(ctx, 'GET', path)) as IDataObject;
+		if (job.status === 'complete') return job;
+		if (job.status === 'failed') {
+			throw new NodeOperationError(ctx.getNode(), `Drawing failed: ${job.error}`, {
+				itemIndex: i,
+			});
+		}
+		if (Date.now() >= deadline) {
+			throw new NodeOperationError(
+				ctx.getNode(),
+				`The drawings were not finished after ${seconds} s (job ${jobId} is still running)`,
+				{ itemIndex: i },
+			);
+		}
+		await sleep(3000);
+	}
+}
+
+async function generateDrawings(ctx: IExecuteFunctions, i: number): Promise<IDataObject> {
+	const path = drawings(ctx, i);
+	const views = param<string[]>(ctx, i, 'views');
+	const {
+		timeout,
+		keep_updated: keepUpdated,
+		...options
+	} = param<IDataObject>(ctx, i, 'drawingOptions', {});
+	const chosen = param<string[]>(ctx, i, 'storeys', []);
+	const plans = views.includes('plans');
+	let storeys = plans ? chosen : [];
+	if (plans && !storeys.length) {
+		const available = (await convergeRequest(ctx, 'GET', `${path}/options`)) as IDataObject;
+		storeys = (available.storeys as IDataObject[]).map((s) => String(s.name));
+	}
+	const choices: IDataObject = {
+		...options,
+		sections: views.includes('sections'),
+		elevations: views.includes('elevations'),
+	};
+	const started = (await convergeRequest(ctx, 'POST', path, {
+		body: { ...choices, storeys },
+	})) as IDataObject;
+	const result = param<boolean>(ctx, i, 'wait')
+		? await finishedDrawings(ctx, i, String(started.job_id), Number(timeout ?? 600))
+		: started;
+	if (keepUpdated) {
+		// No storeys in a drawing set means every storey, including ones a later version adds.
+		await convergeRequest(ctx, 'PUT', `${path}/set`, {
+			body: { ...choices, storeys: plans && !chosen.length ? null : storeys },
+		});
+	}
+	return result;
+}
+
 /** The pages of a BCF collection, up to the chosen limit. */
 async function collection(ctx: IExecuteFunctions, i: number, path: string): Promise<IDataObject[]> {
 	const limit = param<boolean>(ctx, i, 'returnAll') ? Infinity : param<number>(ctx, i, 'limit');
@@ -116,19 +205,7 @@ export const handlers: Record<string, Handler> = {
 		const path = version
 			? `${oneDocument(ctx, i)}/versions/${encodeURIComponent(version)}/download`
 			: `${oneDocument(ctx, i)}/download`;
-		const response = await convergeRequest(ctx, 'GET', path, {
-			json: false,
-			encoding: 'arraybuffer',
-			returnFullResponse: true,
-		});
-		const headers = response.headers as Record<string, string | undefined>;
-		const fileName = fileNameFrom(headers['content-disposition'], 'document');
-		const binary = await ctx.helpers.prepareBinaryData(
-			Buffer.from(response.body as ArrayBuffer),
-			fileName,
-			headers['content-type']?.split(';')[0],
-		);
-		return { json: { fileName }, binary: { [param<string>(ctx, i, 'outputField')]: binary } };
+		return fileResult(ctx, i, path, 'document');
 	},
 
 	'document:upload': async (ctx, i) => {
@@ -168,6 +245,21 @@ export const handlers: Record<string, Handler> = {
 		convergeRequest(ctx, 'PATCH', `${oneDocument(ctx, i)}/classification`, {
 			body: { code: param<string>(ctx, i, 'classificationCode', '') },
 		}),
+
+	'drawing:generate': generateDrawings,
+	'drawing:getJob': (ctx, i) =>
+		convergeRequest(ctx, 'GET', `${drawings(ctx, i)}/${id(ctx, i, 'jobId')}/status`),
+	'drawing:getAll': async (ctx, i) => {
+		const rows = (await convergeRequest(ctx, 'GET', documents(ctx, i))) as IDataObject[];
+		return limited(ctx, i, drawingsOf(rows, param<boolean>(ctx, i, 'pdfOnly')));
+	},
+	'drawing:getRegister': (ctx, i) => {
+		const format = param<string>(ctx, i, 'registerFormat');
+		const model = param<string>(ctx, i, 'modelName', '').trim();
+		const query = `format=${format}${model ? `&model=${encodeURIComponent(model)}` : ''}`;
+		const path = `${API}/projects/${id(ctx, i, 'projectId')}/drawings/register?${query}`;
+		return fileResult(ctx, i, path, `drawing-register.${format}`);
+	},
 
 	'issue:getAll': (ctx, i) => collection(ctx, i, topics(ctx, i)),
 	'issue:get': (ctx, i) => convergeRequest(ctx, 'GET', oneTopic(ctx, i)),

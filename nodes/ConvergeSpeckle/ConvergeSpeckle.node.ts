@@ -10,6 +10,7 @@ import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workf
 
 import { handlers } from './actions';
 import { documentProperties } from './descriptions/document';
+import { drawingProperties } from './descriptions/drawing';
 import { issueProperties } from './descriptions/issue';
 import { modelProperties, projectProperties } from './descriptions/project';
 import * as methods from './methods';
@@ -22,7 +23,7 @@ export class ConvergeSpeckle implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Work with documents and issues in Converge (converge.ing)',
+		description: 'Work with documents, drawings and issues in Converge (converge.ing)',
 		defaults: { name: 'Converge Speckle' },
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -36,6 +37,7 @@ export class ConvergeSpeckle implements INodeType {
 				noDataExpression: true,
 				options: [
 					{ name: 'Document', value: 'document' },
+					{ name: 'Drawing', value: 'drawing' },
 					{ name: 'Issue', value: 'issue' },
 					{ name: 'Model', value: 'model' },
 					{ name: 'Project', value: 'project' },
@@ -45,6 +47,7 @@ export class ConvergeSpeckle implements INodeType {
 			...projectProperties,
 			...modelProperties,
 			...documentProperties,
+			...drawingProperties,
 			...issueProperties,
 		],
 	};
@@ -56,6 +59,7 @@ export class ConvergeSpeckle implements INodeType {
 			searchDocuments: methods.searchDocuments,
 		},
 		loadOptions: {
+			getStoreys: methods.getStoreys,
 			getTopicTypes: methods.getTopicTypes,
 			getTopicStatuses: methods.getTopicStatuses,
 			getTopicPriorities: methods.getTopicPriorities,

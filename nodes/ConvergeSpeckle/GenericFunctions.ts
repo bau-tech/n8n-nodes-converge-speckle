@@ -102,6 +102,15 @@ export async function listProjects(ctx: Context): Promise<IDataObject[]> {
 	return [...seen.values()];
 }
 
+/** The drawings among a project's documents; each drawing's PDF has its DXF beside it. */
+export function drawingsOf(rows: IDataObject[], pdfOnly: boolean): IDataObject[] {
+	return rows.filter(
+		(row) =>
+			row.doc_type === 'drawing' &&
+			(!pdfOnly || String(row.filename).toLowerCase().endsWith('.pdf')),
+	);
+}
+
 /** Builds a multipart/form-data body holding one file and some fields, without extra dependencies. */
 export function multipartFile(
 	fileName: string,

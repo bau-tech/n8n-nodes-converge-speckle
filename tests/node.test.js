@@ -146,3 +146,52 @@ test("the server's reason reaches the user", async () => {
 	const [items] = await node.execute.call(ctx);
 	assert.match(items[0].json.error, /must be reviewed/);
 });
+
+const drawing = { resource: 'drawing', operation: 'generate', views: ['plans'], wait: true };
+const drawingServer = (r) => {
+	if (r.url.endsWith('/options')) return { storeys: [{ name: 'EG' }, { name: 'OG' }] };
+	if (r.url.endsWith('/status')) return { status: 'complete', documents: [] };
+	return { job_id: 'j1', status: 'running' };
+};
+
+test('generating draws every storey when none is chosen, and waits for the job', async () => {
+	const { ctx, items } = await run(drawing, drawingServer);
+	assert.deepStrictEqual(calls(ctx), [
+		'GET /normalizer/models/m1/drawings/options',
+		'POST /normalizer/models/m1/drawings',
+		'GET /normalizer/models/m1/drawings/j1/status',
+	]);
+	assert.deepStrictEqual(ctx.requests[1].body, {
+		sections: false,
+		elevations: false,
+		storeys: ['EG', 'OG'],
+	});
+	assert.strictEqual(items[0].json.status, 'complete');
+});
+
+test('a kept-up-to-date set covers later storeys too, and other options stay out of it', async () => {
+	const { ctx } = await run(
+		{ ...drawing, drawingOptions: { keep_updated: true, timeout: 30, paper: 'A1' } },
+		drawingServer,
+	);
+	const saved = ctx.requests.at(-1);
+	assert.strictEqual(saved.method, 'PUT');
+	assert.deepStrictEqual(saved.body, {
+		paper: 'A1',
+		sections: false,
+		elevations: false,
+		storeys: null,
+	});
+});
+
+test('sections alone ask for no storeys, and a failed job is an error', async () => {
+	const params = { ...drawing, views: ['sections'], storeys: ['EG'] };
+	const { ctx } = await run({ ...params, wait: false }, drawingServer);
+	assert.deepStrictEqual(ctx.requests[0].body, { sections: true, elevations: false, storeys: [] });
+	await assert.rejects(
+		run(params, (r) =>
+			r.url.endsWith('/status') ? { status: 'failed', error: 'no geometry' } : { job_id: 'j1' },
+		),
+		/no geometry/,
+	);
+});

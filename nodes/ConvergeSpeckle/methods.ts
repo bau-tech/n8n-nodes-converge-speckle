@@ -66,6 +66,20 @@ export async function searchDocuments(
 	);
 }
 
+export async function getStoreys(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const model = current(this, 'modelId');
+	if (!model) return [];
+	const options = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/models/${model}/drawings/options`,
+	)) as IDataObject;
+	return (options.storeys as IDataObject[]).map((s) => ({
+		name: String(s.name),
+		value: String(s.name),
+	}));
+}
+
 /** The values a model allows for an issue field (BCF extensions). */
 async function extension(ctx: ILoadOptionsFunctions, key: string): Promise<INodePropertyOptions[]> {
 	const model = current(ctx, 'modelId');

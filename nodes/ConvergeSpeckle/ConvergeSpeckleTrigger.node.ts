@@ -8,7 +8,7 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import { modelLocator, projectLocator } from './descriptions/common';
-import { API, BCF, convergeRequest } from './GenericFunctions';
+import { API, BCF, convergeRequest, drawingsOf } from './GenericFunctions';
 import { searchModels, searchProjects } from './methods';
 import { diffDocuments, diffIssues, diffModels, diffNotifications, type Diff } from './triggerDiff';
 
@@ -86,7 +86,7 @@ export class ConvergeSpeckleTrigger implements INodeType {
 				name: 'pdfOnly',
 				type: 'boolean',
 				default: true,
-				description: 'Whether to leave out the DXF and CSV files that accompany the drawings',
+				description: 'Whether to leave out the DXF files that accompany the drawings',
 				displayOptions: { show: { event: ['drawingChanged'] } },
 			},
 		],
@@ -133,12 +133,7 @@ export class ConvergeSpeckleTrigger implements INodeType {
 				`${API}/projects/${project}/documents`,
 			)) as IDataObject[];
 			if (event === 'drawingChanged') {
-				const pdfOnly = this.getNodeParameter('pdfOnly', true) as boolean;
-				rows = rows.filter(
-					(row) =>
-						row.doc_type === 'drawing' &&
-						(!pdfOnly || String(row.filename).toLowerCase().endsWith('.pdf')),
-				);
+				rows = drawingsOf(rows, this.getNodeParameter('pdfOnly', true) as boolean);
 			}
 			diff = diffDocuments(rows, previous, this.getNodeParameter('changes') as string[]);
 		}
