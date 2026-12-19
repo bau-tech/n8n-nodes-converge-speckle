@@ -34,7 +34,8 @@
 			"dist/credentials/ConvergeSpeckleApi.credentials.js"
 		],
 		"nodes": [
-			"dist/nodes/ConvergeSpeckle/ConvergeSpeckle.node.js"
+			"dist/nodes/ConvergeSpeckle/ConvergeSpeckle.node.js",
+			"dist/nodes/ConvergeSpeckle/ConvergeSpeckleTrigger.node.js"
 		]
 	},
 	"devDependencies": {

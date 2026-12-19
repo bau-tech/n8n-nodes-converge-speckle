@@ -23,9 +23,23 @@ The node acts as that person, with their project roles.
 - Issues belong to a **model**, so issue operations ask for the project and then the model. The model list shows one entry per imported version, named by branch and date.
 - **Upload** puts a file into WIP. With "Add Version if Name Exists", a file with the same name in the same folder gets a new version.
 
+## Trigger
+
+**Converge Speckle Trigger** checks on the schedule you set and starts the workflow for:
+
+| Event | Fires when |
+|---|---|
+| Document Changed | a document is new, has a new version, changes status, or is signed off or given a suitability code |
+| Drawing Changed | the same, for drawings only (PDFs by default) |
+| Issue Created or Updated | an issue is new, edited or commented, in one model or in every model of the project |
+| Model Ready | a newly imported model version has finished processing |
+| New Notification | you get a new notification in Converge |
+
+The first check only takes stock. A change that is undone between two checks is not reported.
+
 ## Not covered yet
 
-Drawings, clash checks, IDS checks, reports, notifications, transmittals and a trigger node.
+Drawing operations, clash checks, IDS checks, reports and transmittals.
 
 ## Develop
 
