@@ -2,7 +2,21 @@
 
 The **Converge Speckle** node for n8n: documents and issues in [converge.ing](https://converge.ing), the Speckle-based Converge.
 
-Using the IFC-based next.converge.ing instead? That is a separate package, `n8n-nodes-converge`. Both can be installed side by side. For raw Speckle data (objects, versions, webhooks) use `n8n-nodes-speckle`.
+Using the IFC-based next.converge.ing instead? That is a separate package, [`n8n-nodes-converge`](https://github.com/bau-tech/n8n-nodes-converge). Both can be installed side by side. For raw Speckle data (objects, versions, webhooks) use `n8n-nodes-speckle`.
+
+## Install
+
+The package is not on npm yet. On the machine that runs n8n (Node.js 20.19 or newer):
+
+```bash
+mkdir -p ~/n8n-custom-nodes && cd ~/n8n-custom-nodes
+git clone https://github.com/bau-tech/n8n-nodes-converge-speckle.git
+cd n8n-nodes-converge-speckle
+npm install
+npm run build
+```
+
+Set `N8N_CUSTOM_EXTENSIONS` to the full path of the `n8n-custom-nodes` folder and restart n8n.
 
 ## Sign in
 
