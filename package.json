@@ -1,0 +1,50 @@
+{
+	"name": "n8n-nodes-converge-speckle",
+	"version": "0.1.0",
+	"description": "n8n community node for Converge (converge.ing, Speckle based): documents and BCF issues",
+	"license": "MIT",
+	"author": {
+		"name": "bau-tech"
+	},
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"converge",
+		"speckle",
+		"bim",
+		"bcf",
+		"iso19650"
+	],
+	"engines": {
+		"node": ">=20.19"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "npm run build && node --test \"tests/*.test.js\""
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/ConvergeSpeckleApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/ConvergeSpeckle/ConvergeSpeckle.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "0.32.1",
+		"eslint": "9.29.0",
+		"n8n-workflow": "*",
+		"prettier": "3.8.3",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

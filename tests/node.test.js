@@ -1,0 +1,148 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { mockContext } = require('./mock');
+const { ConvergeSpeckle } = require('../dist/nodes/ConvergeSpeckle/ConvergeSpeckle.node');
+const { handlers } = require('../dist/nodes/ConvergeSpeckle/actions');
+
+const node = new ConvergeSpeckle();
+const base = { projectId: 'p1', modelId: 'm1', documentId: 'd1', issueId: 't1' };
+
+async function run(params, respond, binary) {
+	const ctx = mockContext({ params: { ...base, ...params }, respond, binary });
+	const [items] = await node.execute.call(ctx);
+	return { ctx, items };
+}
+
+const calls = (ctx) =>
+	ctx.requests.map((r) => `${r.method} ${r.url.replace('https://converge.test', '')}`);
+
+test('every operation in the menu has a handler, and every handler a menu entry', () => {
+	const offered = node.description.properties
+		.filter((p) => p.name === 'operation')
+		.flatMap((p) => p.options.map((o) => `${p.displayOptions.show.resource[0]}:${o.value}`));
+	assert.deepStrictEqual(offered.sort(), Object.keys(handlers).sort());
+});
+
+test('projects of all workspaces are listed once each', async () => {
+	const { ctx, items } = await run(
+		{ resource: 'project', operation: 'getAll', returnAll: true },
+		(r) => {
+			if (r.url.endsWith('/workspaces')) return { workspaces: [{ id: 'w1' }, { id: 'w2' }] };
+			return [{ stream_id: 'p1' }, { stream_id: r.url.includes('w1') ? 'p2' : 'p3' }];
+		},
+	);
+	assert.strictEqual(ctx.requests.length, 3);
+	assert.deepStrictEqual(items.map((i) => i.json.stream_id), ['p1', 'p2', 'p3']);
+});
+
+test('documents are filtered by name and limited', async () => {
+	const { ctx, items } = await run(
+		{
+			resource: 'document',
+			operation: 'getAll',
+			returnAll: false,
+			limit: 1,
+			filters: { q: 'PLAN', status: 'WIP' },
+		},
+		() => [{ filename: 'note.txt' }, { filename: 'plan-a.pdf' }, { filename: 'plan-b.pdf' }],
+	);
+	assert.deepStrictEqual(ctx.requests[0].qs, { status: 'WIP' });
+	assert.deepStrictEqual(items.map((i) => i.json.filename), ['plan-a.pdf']);
+});
+
+test('uploading a name that exists in the folder adds a version', async () => {
+	const { ctx, items } = await run(
+		{
+			resource: 'document',
+			operation: 'upload',
+			binaryPropertyName: 'data',
+			fileName: '',
+			addVersion: true,
+			folderPath: '/a/',
+		},
+		(r) => (r.method === 'GET' ? [{ doc_id: 'd9', filename: 'x.txt' }] : '{"doc_id":"d9"}'),
+		{ fileName: 'x.txt', mimeType: 'text/plain', content: 'hi' },
+	);
+	assert.deepStrictEqual(calls(ctx), [
+		'GET /normalizer/projects/p1/documents',
+		'POST /normalizer/projects/p1/documents/d9/revise',
+	]);
+	assert.strictEqual(ctx.requests[0].qs.folder_path, 'a');
+	assert.strictEqual(items[0].json.doc_id, 'd9');
+});
+
+test('a new upload carries the folder as a form field', async () => {
+	const { ctx } = await run(
+		{
+			resource: 'document',
+			operation: 'upload',
+			binaryPropertyName: 'data',
+			fileName: 'y.txt',
+			addVersion: false,
+			folderPath: 'a',
+		},
+		() => '{"doc_id":"d2"}',
+		{ mimeType: 'text/plain', content: 'hi' },
+	);
+	const body = ctx.requests[0].body.toString();
+	assert.match(body, /name="folder_path"\r\n\r\na\r\n/);
+	assert.match(body, /filename="y.txt"/);
+});
+
+test('a sign-off is given with POST and withdrawn with DELETE', async () => {
+	for (const [withdraw, method] of [
+		[false, 'POST'],
+		[true, 'DELETE'],
+	]) {
+		const { ctx } = await run({ resource: 'document', operation: 'setGate', gate: 'approve', withdraw });
+		assert.deepStrictEqual(calls(ctx), [`${method} /normalizer/projects/p1/documents/d1/approve`]);
+	}
+});
+
+test('an older version is downloaded by its id', async () => {
+	const { ctx, items } = await run(
+		{ resource: 'document', operation: 'download', versionId: 'v/1', outputField: 'file' },
+		() => ({
+			body: Buffer.from('hi'),
+			headers: { 'content-disposition': 'attachment; filename="x.txt"' },
+		}),
+	);
+	assert.deepStrictEqual(calls(ctx), [
+		'GET /normalizer/projects/p1/documents/d1/versions/v%2F1/download',
+	]);
+	assert.strictEqual(items[0].binary.file.fileName, 'x.txt');
+});
+
+test('issues belong to the model and are paged', async () => {
+	const { ctx, items } = await run(
+		{ resource: 'issue', operation: 'getAll', returnAll: true },
+		(r) => (r.qs.$skip === 0 ? new Array(500).fill({ guid: 'a' }) : [{ guid: 'b' }]),
+	);
+	assert.strictEqual(items.length, 501);
+	assert.strictEqual(calls(ctx)[0], 'GET /bcf/3.0/projects/m1/topics');
+});
+
+test('an update sends only the fields that were set', async () => {
+	const { ctx } = await run({
+		resource: 'issue',
+		operation: 'update',
+		updateFields: { topic_status: 'Closed', description: '' },
+	});
+	assert.deepStrictEqual(ctx.requests[0].body, { topic_status: 'Closed' });
+});
+
+test("the server's reason reaches the user", async () => {
+	const ctx = mockContext({
+		params: { ...base, resource: 'document', operation: 'move', status: 'Shared' },
+		respond: () => {
+			throw Object.assign(new Error('409'), {
+				response: {
+					data: { detail: 'Document must be reviewed before moving to Shared or beyond' },
+				},
+			});
+		},
+	});
+	ctx.continueOnFail = () => true;
+	const [items] = await node.execute.call(ctx);
+	assert.match(items[0].json.error, /must be reviewed/);
+});

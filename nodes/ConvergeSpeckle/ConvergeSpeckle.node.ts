@@ -1,0 +1,97 @@
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	INodeExecutionData,
+	INodeType,
+	INodeTypeDescription,
+	JsonObject,
+} from 'n8n-workflow';
+import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+
+import { handlers } from './actions';
+import { documentProperties } from './descriptions/document';
+import { issueProperties } from './descriptions/issue';
+import { modelProperties, projectProperties } from './descriptions/project';
+import * as methods from './methods';
+
+export class ConvergeSpeckle implements INodeType {
+	description: INodeTypeDescription = {
+		displayName: 'Converge Speckle',
+		name: 'convergeSpeckle',
+		icon: 'file:converge.svg',
+		group: ['transform'],
+		version: 1,
+		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
+		description: 'Work with documents and issues in Converge (converge.ing)',
+		defaults: { name: 'Converge Speckle' },
+		usableAsTool: true,
+		inputs: [NodeConnectionTypes.Main],
+		outputs: [NodeConnectionTypes.Main],
+		credentials: [{ name: 'convergeSpeckleApi', required: true }],
+		properties: [
+			{
+				displayName: 'Resource',
+				name: 'resource',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{ name: 'Document', value: 'document' },
+					{ name: 'Issue', value: 'issue' },
+					{ name: 'Model', value: 'model' },
+					{ name: 'Project', value: 'project' },
+				],
+				default: 'project',
+			},
+			...projectProperties,
+			...modelProperties,
+			...documentProperties,
+			...issueProperties,
+		],
+	};
+
+	methods = {
+		listSearch: {
+			searchProjects: methods.searchProjects,
+			searchModels: methods.searchModels,
+			searchDocuments: methods.searchDocuments,
+		},
+		loadOptions: {
+			getTopicTypes: methods.getTopicTypes,
+			getTopicStatuses: methods.getTopicStatuses,
+			getTopicPriorities: methods.getTopicPriorities,
+		},
+	};
+
+	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
+		const items = this.getInputData();
+		const out: INodeExecutionData[] = [];
+
+		for (let i = 0; i < items.length; i++) {
+			try {
+				const resource = this.getNodeParameter('resource', i) as string;
+				const operation = this.getNodeParameter('operation', i) as string;
+				const result = await handlers[`${resource}:${operation}`](this, i);
+				const pairedItem = { item: i };
+
+				if (Array.isArray(result)) {
+					out.push(...result.map((json) => ({ json, pairedItem })));
+				} else if (result && typeof result === 'object' && 'binary' in result) {
+					out.push({ ...(result as INodeExecutionData), pairedItem });
+				} else {
+					// Calls that answer "204 No Content" have nothing to pass on.
+					out.push({ json: (result as IDataObject) || { success: true }, pairedItem });
+				}
+			} catch (error) {
+				if (!this.continueOnFail()) {
+					if (error instanceof NodeOperationError) {
+						throw new NodeOperationError(this.getNode(), error, { itemIndex: i });
+					}
+					throw new NodeApiError(this.getNode(), error as JsonObject, { itemIndex: i });
+				}
+				out.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
+			}
+		}
+
+		return [out];
+	}
+}

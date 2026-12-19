@@ -1,0 +1,188 @@
+import type { IDataObject, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { NodeOperationError } from 'n8n-workflow';
+
+import {
+	API,
+	BCF,
+	compact,
+	convergeRequest,
+	fileNameFrom,
+	listProjects,
+	multipartFile,
+} from './GenericFunctions';
+
+type Result = IDataObject | IDataObject[] | INodeExecutionData | string | undefined;
+type Handler = (ctx: IExecuteFunctions, i: number) => Promise<Result>;
+
+/** The value of a field or resource locator, safe to put into a URL path. */
+const id = (ctx: IExecuteFunctions, i: number, name: string) =>
+	encodeURIComponent(
+		String(ctx.getNodeParameter(name, i, undefined, { extractValue: true })).trim(),
+	);
+
+const param = <T>(ctx: IExecuteFunctions, i: number, name: string, fallback?: T) =>
+	ctx.getNodeParameter(name, i, fallback) as T;
+
+function limited(ctx: IExecuteFunctions, i: number, rows: IDataObject[]): IDataObject[] {
+	return param<boolean>(ctx, i, 'returnAll') ? rows : rows.slice(0, param<number>(ctx, i, 'limit'));
+}
+
+const documents = (ctx: IExecuteFunctions, i: number) =>
+	`${API}/projects/${id(ctx, i, 'projectId')}/documents`;
+
+const oneDocument = (ctx: IExecuteFunctions, i: number) =>
+	`${documents(ctx, i)}/${id(ctx, i, 'documentId')}`;
+
+// A BCF "project" is a model in converge.ing.
+const topics = (ctx: IExecuteFunctions, i: number) =>
+	`${BCF}/projects/${id(ctx, i, 'modelId')}/topics`;
+
+const oneTopic = (ctx: IExecuteFunctions, i: number) =>
+	`${topics(ctx, i)}/${id(ctx, i, 'issueId')}`;
+
+async function inputFile(ctx: IExecuteFunctions, i: number) {
+	const field = param<string>(ctx, i, 'binaryPropertyName');
+	const binary = ctx.helpers.assertBinaryData(i, field);
+	const data = await ctx.helpers.getBinaryDataBuffer(i, field);
+	const fileName = param<string>(ctx, i, 'fileName') || binary.fileName;
+	if (!fileName) {
+		throw new NodeOperationError(ctx.getNode(), 'The input file has no name. Set "File Name".', {
+			itemIndex: i,
+		});
+	}
+	return { fileName, data, mimeType: binary.mimeType };
+}
+
+/** Sends a file as raw bytes, so the answer arrives as text. */
+async function send(
+	ctx: IExecuteFunctions,
+	path: string,
+	file: Awaited<ReturnType<typeof inputFile>>,
+	fields: Record<string, string> = {},
+): Promise<IDataObject> {
+	const answer = await convergeRequest(ctx, 'POST', path, {
+		...multipartFile(file.fileName, file.mimeType, file.data, fields),
+		json: false,
+	});
+	return (typeof answer === 'string' ? JSON.parse(answer) : answer) as IDataObject;
+}
+
+/** The pages of a BCF collection, up to the chosen limit. */
+async function collection(ctx: IExecuteFunctions, i: number, path: string): Promise<IDataObject[]> {
+	const limit = param<boolean>(ctx, i, 'returnAll') ? Infinity : param<number>(ctx, i, 'limit');
+	const out: IDataObject[] = [];
+	for (;;) {
+		const top = Math.min(500, limit - out.length);
+		const rows = (await convergeRequest(ctx, 'GET', path, {
+			qs: { $top: top, $skip: out.length },
+		})) as IDataObject[];
+		out.push(...rows);
+		if (rows.length < top || out.length >= limit) return out;
+	}
+}
+
+const issueFields = (ctx: IExecuteFunctions, i: number, name: string) =>
+	compact(param<IDataObject>(ctx, i, name, {}));
+
+export const handlers: Record<string, Handler> = {
+	'project:getAll': async (ctx, i) => limited(ctx, i, await listProjects(ctx)),
+
+	'model:getAll': async (ctx, i) =>
+		limited(
+			ctx,
+			i,
+			await convergeRequest(ctx, 'GET', `${API}/models/by-stream/${id(ctx, i, 'projectId')}`),
+		),
+	'model:get': (ctx, i) => convergeRequest(ctx, 'GET', `${API}/models/${id(ctx, i, 'modelId')}`),
+
+	'document:getAll': async (ctx, i) => {
+		const filters = param<IDataObject>(ctx, i, 'filters', {});
+		const rows = (await convergeRequest(ctx, 'GET', documents(ctx, i), {
+			qs: compact({ status: filters.status }),
+		})) as IDataObject[];
+		const needle = String(filters.q ?? '').toLowerCase();
+		return limited(
+			ctx,
+			i,
+			rows.filter((row) => String(row.filename).toLowerCase().includes(needle)),
+		);
+	},
+	'document:get': (ctx, i) => convergeRequest(ctx, 'GET', oneDocument(ctx, i)),
+	'document:getVersions': (ctx, i) =>
+		convergeRequest(ctx, 'GET', `${oneDocument(ctx, i)}/versions`),
+
+	'document:download': async (ctx, i) => {
+		const version = param<string>(ctx, i, 'versionId', '').trim();
+		const path = version
+			? `${oneDocument(ctx, i)}/versions/${encodeURIComponent(version)}/download`
+			: `${oneDocument(ctx, i)}/download`;
+		const response = await convergeRequest(ctx, 'GET', path, {
+			json: false,
+			encoding: 'arraybuffer',
+			returnFullResponse: true,
+		});
+		const headers = response.headers as Record<string, string | undefined>;
+		const fileName = fileNameFrom(headers['content-disposition'], 'document');
+		const binary = await ctx.helpers.prepareBinaryData(
+			Buffer.from(response.body as ArrayBuffer),
+			fileName,
+			headers['content-type']?.split(';')[0],
+		);
+		return { json: { fileName }, binary: { [param<string>(ctx, i, 'outputField')]: binary } };
+	},
+
+	'document:upload': async (ctx, i) => {
+		const file = await inputFile(ctx, i);
+		const folder = param<string>(ctx, i, 'folderPath', '').replace(/^\/+|\/+$/g, '');
+		if (param<boolean>(ctx, i, 'addVersion')) {
+			const rows = (await convergeRequest(ctx, 'GET', documents(ctx, i), {
+				qs: { folder_path: folder },
+			})) as IDataObject[];
+			const existing = rows.find((row) => row.filename === file.fileName);
+			if (existing) {
+				const doc = encodeURIComponent(String(existing.doc_id));
+				return send(ctx, `${documents(ctx, i)}/${doc}/revise`, file);
+			}
+		}
+		const fields: Record<string, string> = folder ? { folder_path: folder } : {};
+		return send(ctx, `${documents(ctx, i)}/upload`, file, fields);
+	},
+	'document:uploadVersion': async (ctx, i) =>
+		send(ctx, `${oneDocument(ctx, i)}/revise`, await inputFile(ctx, i)),
+
+	'document:move': (ctx, i) =>
+		convergeRequest(ctx, 'POST', `${oneDocument(ctx, i)}/move`, {
+			body: { status: param<string>(ctx, i, 'status') },
+		}),
+	'document:setGate': (ctx, i) =>
+		convergeRequest(
+			ctx,
+			param<boolean>(ctx, i, 'withdraw') ? 'DELETE' : 'POST',
+			`${oneDocument(ctx, i)}/${param<string>(ctx, i, 'gate')}`,
+		),
+	'document:setSuitability': (ctx, i) =>
+		convergeRequest(ctx, 'PATCH', `${oneDocument(ctx, i)}/suitability`, {
+			body: { code: param<string>(ctx, i, 'suitabilityCode') },
+		}),
+	'document:setClassification': (ctx, i) =>
+		convergeRequest(ctx, 'PATCH', `${oneDocument(ctx, i)}/classification`, {
+			body: { code: param<string>(ctx, i, 'classificationCode', '') },
+		}),
+
+	'issue:getAll': (ctx, i) => collection(ctx, i, topics(ctx, i)),
+	'issue:get': (ctx, i) => convergeRequest(ctx, 'GET', oneTopic(ctx, i)),
+	'issue:create': (ctx, i) =>
+		convergeRequest(ctx, 'POST', topics(ctx, i), {
+			body: { title: param<string>(ctx, i, 'title'), ...issueFields(ctx, i, 'additionalFields') },
+		}),
+	// The server changes only the fields it is sent.
+	'issue:update': (ctx, i) =>
+		convergeRequest(ctx, 'PUT', oneTopic(ctx, i), {
+			body: issueFields(ctx, i, 'updateFields'),
+		}),
+	'issue:getComments': (ctx, i) => collection(ctx, i, `${oneTopic(ctx, i)}/comments`),
+	'issue:addComment': (ctx, i) =>
+		convergeRequest(ctx, 'POST', `${oneTopic(ctx, i)}/comments`, {
+			body: { comment: param<string>(ctx, i, 'comment') },
+		}),
+};

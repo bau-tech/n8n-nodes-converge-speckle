@@ -1,0 +1,91 @@
+import type {
+	IDataObject,
+	ILoadOptionsFunctions,
+	INodeListSearchResult,
+	INodePropertyOptions,
+} from 'n8n-workflow';
+
+import { API, BCF, convergeRequest, listProjects } from './GenericFunctions';
+
+function matches(results: Array<{ name: string; value: string }>, filter?: string) {
+	const needle = (filter ?? '').toLowerCase();
+	return { results: results.filter((r) => r.name.toLowerCase().includes(needle)) };
+}
+
+const current = (ctx: ILoadOptionsFunctions, name: string) =>
+	encodeURIComponent(String(ctx.getNodeParameter(name, '', { extractValue: true }) ?? ''));
+
+export async function searchProjects(
+	this: ILoadOptionsFunctions,
+	filter?: string,
+): Promise<INodeListSearchResult> {
+	const rows = await listProjects(this);
+	return matches(
+		rows.map((r) => ({
+			name: `${r.name ?? r.stream_id} (${r.workspace})`,
+			value: String(r.stream_id),
+		})),
+		filter,
+	);
+}
+
+export async function searchModels(
+	this: ILoadOptionsFunctions,
+	filter?: string,
+): Promise<INodeListSearchResult> {
+	const project = current(this, 'projectId');
+	if (!project) return { results: [] };
+	const rows = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/models/by-stream/${project}`,
+	)) as IDataObject[];
+	return matches(
+		rows.map((r) => ({
+			name: `${r.branch_name} (${String(r.ingested_at ?? '').slice(0, 10)})`,
+			value: String(r.model_id),
+		})),
+		filter,
+	);
+}
+
+export async function searchDocuments(
+	this: ILoadOptionsFunctions,
+	filter?: string,
+): Promise<INodeListSearchResult> {
+	const project = current(this, 'projectId');
+	if (!project) return { results: [] };
+	const rows = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/projects/${project}/documents`,
+	)) as IDataObject[];
+	return matches(
+		rows.map((r) => ({ name: `${r.filename} (${r.status})`, value: String(r.doc_id) })),
+		filter,
+	);
+}
+
+/** The values a model allows for an issue field (BCF extensions). */
+async function extension(ctx: ILoadOptionsFunctions, key: string): Promise<INodePropertyOptions[]> {
+	const model = current(ctx, 'modelId');
+	if (!model) return [];
+	const lists = (await convergeRequest(
+		ctx,
+		'GET',
+		`${BCF}/projects/${model}/extensions`,
+	)) as IDataObject;
+	return ((lists[key] as string[]) ?? []).map((value) => ({ name: value, value }));
+}
+
+export async function getTopicTypes(this: ILoadOptionsFunctions) {
+	return extension(this, 'topic_type');
+}
+
+export async function getTopicStatuses(this: ILoadOptionsFunctions) {
+	return extension(this, 'topic_status');
+}
+
+export async function getTopicPriorities(this: ILoadOptionsFunctions) {
+	return extension(this, 'priority');
+}
