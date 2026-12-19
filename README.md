@@ -54,7 +54,7 @@ The node acts as that person, with their project roles.
 
 ## Trigger
 
-**Converge Speckle Trigger** checks on the schedule you set and starts the workflow for:
+**Converge Speckle Trigger** starts the workflow as soon as Converge reports a change:
 
 | Event | Fires when |
 |---|---|
@@ -64,7 +64,10 @@ The node acts as that person, with their project roles.
 | Model Ready | a newly imported model version has finished processing |
 | New Notification | you get a new notification in Converge |
 
-The first check only takes stock. A change that is undone between two checks is not reported.
+Publishing the workflow registers a webhook in Converge, and unpublishing removes it. Converge has
+to be able to reach your n8n webhook address, and only a server admin may use an address in a
+private network. Each call is signed, and the node checks the signature. Resetting the account's
+password ends its webhooks, so publish the workflow again afterwards.
 
 ## Develop
 

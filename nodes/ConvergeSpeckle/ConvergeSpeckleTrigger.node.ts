@@ -1,35 +1,102 @@
+import { createHmac, timingSafeEqual } from 'crypto';
 import type {
 	IDataObject,
-	INodeExecutionData,
+	IHookFunctions,
 	INodeType,
 	INodeTypeDescription,
-	IPollFunctions,
+	IWebhookFunctions,
+	IWebhookResponseData,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import { modelLocator, projectLocator } from './descriptions/common';
 import { API, BCF, convergeRequest, drawingsOf } from './GenericFunctions';
 import { searchModels, searchProjects } from './methods';
-import { diffDocuments, diffIssues, diffModels, diffNotifications, type Diff } from './triggerDiff';
 
-/** All issues of the chosen model, or of every model in the project. */
-async function issues(ctx: IPollFunctions, project: string, model: string): Promise<IDataObject[]> {
-	const models = model
-		? [model]
-		: (
-				(await convergeRequest(ctx, 'GET', `${API}/models/by-stream/${project}`)) as IDataObject[]
-			).map((row) => encodeURIComponent(String(row.model_id)));
-	const out: IDataObject[] = [];
-	for (const id of models) {
-		for (let skip = 0; ; skip += 500) {
-			const rows = (await convergeRequest(ctx, 'GET', `${BCF}/projects/${id}/topics`, {
-				qs: { $top: 500, $skip: skip },
-			})) as IDataObject[];
-			out.push(...rows);
-			if (rows.length < 500) break;
-		}
+const WEBHOOKS = `${API}/webhooks`;
+
+/** What Converge calls each event of this node. Drawings are documents there. */
+const SERVER_EVENT: Record<string, string> = {
+	documentChanged: 'document',
+	drawingChanged: 'document',
+	issueChanged: 'issue',
+	modelReady: 'model_ready',
+	notification: 'notification',
+};
+
+function subscription(ctx: IHookFunctions) {
+	const chosen = (name: string) =>
+		String(ctx.getNodeParameter(name, '', { extractValue: true }) ?? '').trim();
+	const event = SERVER_EVENT[ctx.getNodeParameter('event') as string];
+	const project = event === 'notification' ? null : chosen('projectId');
+	if (project === '') throw new NodeOperationError(ctx.getNode(), 'Choose a project');
+	return {
+		url: ctx.getNodeWebhookUrl('default') as string,
+		event,
+		project_id: project,
+		model_id: (event === 'issue' && chosen('modelId')) || null,
+	};
+}
+
+const same = (hook: IDataObject, wanted: ReturnType<typeof subscription>) =>
+	hook.url === wanted.url &&
+	hook.event === wanted.event &&
+	(hook.project_id ?? null) === wanted.project_id &&
+	(hook.model_id ?? null) === wanted.model_id;
+
+/** Whether the call really comes from Converge: signed with this webhook's secret, and recent. */
+function signed(ctx: IWebhookFunctions, rawBody: Buffer): boolean {
+	const secret = String(ctx.getWorkflowStaticData('node').secret ?? '');
+	const headers = ctx.getHeaderData() as IDataObject;
+	const timestamp = String(headers['x-converge-timestamp'] ?? '');
+	if (!secret || Math.abs(Date.now() / 1000 - Number(timestamp || 0)) > 300) return false;
+	const expected = Buffer.from(
+		`sha256=${createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex')}`,
+	);
+	const given = Buffer.from(String(headers['x-converge-signature'] ?? ''));
+	return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/** The thing a call is about, read with this credential. Nothing when it may not see it. */
+async function itemFor(
+	ctx: IWebhookFunctions,
+	event: string,
+	body: IDataObject,
+): Promise<IDataObject | undefined> {
+	const id = String(body.id);
+	const list = async (path: string, qs?: IDataObject) =>
+		(await convergeRequest(ctx, 'GET', `${API}${path}`, { qs })) as IDataObject[];
+
+	if (event === 'notification') {
+		const rows = await list('/notifications', { limit: 200 });
+		return rows.find((row) => String(row.id) === id);
 	}
-	return out;
+	const project = encodeURIComponent(String(body.projectId));
+	if (event === 'issueChanged') {
+		// The BCF API knows an issue by the model it belongs to.
+		const topic = (await convergeRequest(
+			ctx,
+			'GET',
+			`${BCF}/projects/${encodeURIComponent(String(body.modelId))}/topics/${encodeURIComponent(id)}`,
+		)) as IDataObject;
+		return { ...topic, change: body.change };
+	}
+	if (event === 'modelReady') {
+		const rows = await list(`/models/by-stream/${project}`);
+		return rows.find((row) => String(row.model_id) === id);
+	}
+	const row = (await list(`/projects/${project}/documents`)).find((r) => String(r.doc_id) === id);
+	if (!row) return undefined;
+	if (
+		event === 'drawingChanged' &&
+		!drawingsOf([row], ctx.getNodeParameter('pdfOnly', true) as boolean).length
+	) {
+		return undefined;
+	}
+	const wanted = ctx.getNodeParameter('changes') as string[];
+	const changes = body.changes as string[];
+	if (!changes.some((change) => wanted.includes(change))) return undefined;
+	return { ...row, changes, previousStatus: body.previousStatus };
 }
 
 export class ConvergeSpeckleTrigger implements INodeType {
@@ -42,11 +109,13 @@ export class ConvergeSpeckleTrigger implements INodeType {
 		subtitle: '={{$parameter["event"]}}',
 		description: 'Starts a workflow when something changes in Converge (converge.ing)',
 		defaults: { name: 'Converge Speckle Trigger' },
-		polling: true,
 		usableAsTool: true,
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [{ name: 'convergeSpeckleApi', required: true }],
+		webhooks: [
+			{ name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: 'webhook' },
+		],
 		properties: [
 			{
 				displayName: 'Event',
@@ -94,59 +163,61 @@ export class ConvergeSpeckleTrigger implements INodeType {
 
 	methods = { listSearch: { searchProjects, searchModels } };
 
-	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-		const event = this.getNodeParameter('event') as string;
-		const chosen = (name: string) =>
-			encodeURIComponent(
-				String(this.getNodeParameter(name, '', { extractValue: true }) ?? '').trim(),
-			);
-		const project = event === 'notification' ? '' : chosen('projectId');
-		if (event !== 'notification' && !project) {
-			throw new NodeOperationError(this.getNode(), 'Choose a project');
+	webhookMethods = {
+		default: {
+			async checkExists(this: IHookFunctions): Promise<boolean> {
+				const data = this.getWorkflowStaticData('node');
+				if (!data.webhookId || !data.secret) return false;
+				const wanted = subscription(this);
+				const hooks = (await convergeRequest(this, 'GET', WEBHOOKS)) as IDataObject[];
+				return hooks.some((hook) => hook.webhook_id === data.webhookId && same(hook, wanted));
+			},
+
+			async create(this: IHookFunctions): Promise<boolean> {
+				const data = this.getWorkflowStaticData('node');
+				const wanted = subscription(this);
+				// One left over for this address has a secret nobody remembers: replace it.
+				const hooks = (await convergeRequest(this, 'GET', WEBHOOKS)) as IDataObject[];
+				for (const hook of hooks.filter((h) => h.url === wanted.url)) {
+					await convergeRequest(this, 'DELETE', `${WEBHOOKS}/${String(hook.webhook_id)}`);
+				}
+				const created = (await convergeRequest(this, 'POST', WEBHOOKS, {
+					body: wanted,
+				})) as IDataObject;
+				data.webhookId = created.webhook_id;
+				data.secret = created.secret;
+				return true;
+			},
+
+			async delete(this: IHookFunctions): Promise<boolean> {
+				const data = this.getWorkflowStaticData('node');
+				if (data.webhookId) {
+					const hooks = (await convergeRequest(this, 'GET', WEBHOOKS)) as IDataObject[];
+					if (hooks.some((hook) => hook.webhook_id === data.webhookId)) {
+						await convergeRequest(this, 'DELETE', `${WEBHOOKS}/${String(data.webhookId)}`);
+					}
+				}
+				delete data.webhookId;
+				delete data.secret;
+				return true;
+			},
+		},
+	};
+
+	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
+		const request = this.getRequestObject() as ReturnType<
+			IWebhookFunctions['getRequestObject']
+		> & { rawBody?: Buffer; readRawBody?: () => Promise<void> };
+		if (!request.rawBody) await request.readRawBody?.();
+		if (!request.rawBody || !signed(this, request.rawBody)) {
+			this.getResponseObject().status(401).send('Bad signature');
+			return { noWebhookResponse: true };
 		}
-		const model = event === 'issueChanged' ? chosen('modelId') : '';
-
-		// What was seen belongs to one event, project and model: changing any starts over.
-		const data = this.getWorkflowStaticData('node');
-		const key = `${event}:${project}:${model}`;
-		const previous = data.key === key ? (data.seen as IDataObject | undefined) : undefined;
-
-		let diff: Diff;
-		if (event === 'notification') {
-			const rows = (await convergeRequest(this, 'GET', `${API}/notifications`, {
-				qs: { limit: 200 },
-			})) as IDataObject[];
-			diff = diffNotifications(rows, previous);
-		} else if (event === 'issueChanged') {
-			diff = diffIssues(await issues(this, project, model), previous);
-		} else if (event === 'modelReady') {
-			const rows = (await convergeRequest(
-				this,
-				'GET',
-				`${API}/models/by-stream/${project}`,
-			)) as IDataObject[];
-			diff = diffModels(rows, previous);
-		} else {
-			let rows = (await convergeRequest(
-				this,
-				'GET',
-				`${API}/projects/${project}/documents`,
-			)) as IDataObject[];
-			if (event === 'drawingChanged') {
-				rows = drawingsOf(rows, this.getNodeParameter('pdfOnly', true) as boolean);
-			}
-			diff = diffDocuments(rows, previous, this.getNodeParameter('changes') as string[]);
-		}
-
-		// A test run shows an example and leaves the remembered state alone.
-		if (this.getMode() === 'manual') {
-			return diff.sample ? [this.helpers.returnJsonArray([diff.sample])] : null;
-		}
-
-		data.key = key;
-		data.seen = diff.seen;
-		// The first poll only takes stock, so existing data does not flood the workflow.
-		if (!previous || !diff.changed.length) return null;
-		return [this.helpers.returnJsonArray(diff.changed)];
+		const item = await itemFor(
+			this,
+			this.getNodeParameter('event') as string,
+			this.getBodyData() as IDataObject,
+		);
+		return item ? { workflowData: [this.helpers.returnJsonArray([item])] } : {};
 	}
 }
