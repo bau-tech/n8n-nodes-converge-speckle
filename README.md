@@ -62,12 +62,18 @@ The node acts as that person, with their project roles.
 | Drawing Changed | the same, for drawings only (PDFs by default) |
 | Issue Created or Updated | an issue is new, edited or commented, in one model or in every model of the project |
 | Model Ready | a newly imported model version has finished processing |
+| New Model | a project gets a model it did not have; checked once a minute |
 | New Notification | you get a new notification in Converge |
+| New Project | you get a role on a project, whether you created it or were added |
 
 Publishing the workflow registers a webhook in Converge, and unpublishing removes it. Converge has
 to be able to reach your n8n webhook address, and only a server admin may use an address in a
 private network. Each call is signed, and the node checks the signature. Resetting the account's
 password ends its webhooks, so publish the workflow again afterwards.
+
+**New Model** looks at the Speckle server, so it can take about a minute, and Model Ready follows
+once the model has been analysed. **New Project** needs no project and counts projects in a Converge
+Workspace.
 
 ## Develop
 

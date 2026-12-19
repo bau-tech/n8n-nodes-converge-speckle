@@ -10,7 +10,7 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import { modelLocator, projectLocator } from './descriptions/common';
-import { API, BCF, convergeRequest, drawingsOf } from './GenericFunctions';
+import { API, BCF, convergeRequest, drawingsOf, listProjects } from './GenericFunctions';
 import { searchModels, searchProjects } from './methods';
 
 const WEBHOOKS = `${API}/webhooks`;
@@ -22,13 +22,15 @@ const SERVER_EVENT: Record<string, string> = {
 	issueChanged: 'issue',
 	modelReady: 'model_ready',
 	notification: 'notification',
+	newModel: 'model',
+	newProject: 'project',
 };
 
 function subscription(ctx: IHookFunctions) {
 	const chosen = (name: string) =>
 		String(ctx.getNodeParameter(name, '', { extractValue: true }) ?? '').trim();
 	const event = SERVER_EVENT[ctx.getNodeParameter('event') as string];
-	const project = event === 'notification' ? null : chosen('projectId');
+	const project = event === 'notification' || event === 'project' ? null : chosen('projectId');
 	if (project === '') throw new NodeOperationError(ctx.getNode(), 'Choose a project');
 	return {
 		url: ctx.getNodeWebhookUrl('default') as string,
@@ -71,7 +73,23 @@ async function itemFor(
 		const rows = await list('/notifications', { limit: 200 });
 		return rows.find((row) => String(row.id) === id);
 	}
+	if (event === 'newProject') {
+		return (await listProjects(ctx)).find((row) => String(row.stream_id) === id);
+	}
 	const project = encodeURIComponent(String(body.projectId));
+	if (event === 'newModel') {
+		// Not analysed yet, so only the Speckle server knows it.
+		const answer = (await convergeRequest(ctx, 'POST', `${API}/speckle-proxy/graphql`, {
+			body: {
+				query:
+					'query($project: String!, $model: String!) { project(id: $project) ' +
+					'{ model(id: $model) { id name description createdAt } } }',
+				variables: { project: body.projectId, model: id },
+			},
+		})) as { data?: { project?: { model?: IDataObject } } };
+		const model = answer.data?.project?.model;
+		return model ? { ...model, projectId: body.projectId } : undefined;
+	}
 	if (event === 'issueChanged') {
 		// The BCF API knows an issue by the model it belongs to.
 		const topic = (await convergeRequest(
@@ -127,11 +145,13 @@ export class ConvergeSpeckleTrigger implements INodeType {
 					{ name: 'Drawing Changed', value: 'drawingChanged' },
 					{ name: 'Issue Created or Updated', value: 'issueChanged' },
 					{ name: 'Model Ready', value: 'modelReady' },
+					{ name: 'New Model', value: 'newModel' },
 					{ name: 'New Notification', value: 'notification' },
+					{ name: 'New Project', value: 'newProject' },
 				],
 				default: 'documentChanged',
 			},
-			projectLocator({ hide: { event: ['notification'] } }),
+			projectLocator({ hide: { event: ['notification', 'newProject'] } }),
 			{
 				...modelLocator({ show: { event: ['issueChanged'] } }),
 				required: false,

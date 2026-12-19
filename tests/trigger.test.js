@@ -122,3 +122,24 @@ test('an issue webhook can be narrowed to one model', async () => {
 	assert.equal(hooks()[0].model_id, 'm1');
 	assert.equal(await call('checkExists'), true);
 });
+
+test('new project is registered without a project, new model with one', async () => {
+	for (const [event, name, project] of [
+		['newProject', 'project', null],
+		['newModel', 'model', 'p1'],
+	]) {
+		const { call, hooks } = server({ event, projectId: 'p1' });
+		await call('create');
+		assert.deepEqual([hooks()[0].event, hooks()[0].project_id], [name, project]);
+	}
+});
+
+test('a new model is asked of Speckle, a new project found in the workspaces', async () => {
+	const call = { event: 'model', id: 'm1', projectId: 'p1' };
+	const answer = { data: { project: { model: { id: 'm1', name: 'arch' } } } };
+	const model = await receive({ event: 'newModel' }, call, answer);
+	assert.deepEqual(model.items, [{ id: 'm1', name: 'arch', projectId: 'p1' }]);
+	assert.ok(model.ctx.requests[0].url.endsWith('/normalizer/speckle-proxy/graphql'));
+	const none = await receive({ event: 'newModel' }, call, { data: { project: { model: null } } });
+	assert.equal(none.items, undefined);
+});
