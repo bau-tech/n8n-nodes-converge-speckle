@@ -19,12 +19,17 @@ The node acts as that person, with their project roles.
 | Model | Get, Get Many |
 | Document | Download, Get (with history), Get Many, Get Versions, Move, Set Classification, Set Gate (review, approve, verify, or withdraw), Set Suitability, Upload, Upload Version |
 | Drawing | Generate (floor plans, sections, elevations), Get Job, Get Many, Get Register (PDF or XLSX) |
+| Clash Check | Run, Get Job, Get Runs, Get Run, Review (accept or reopen) |
+| IDS Check | Upload File, Get Files, Run, Get Job, Get Latest Results |
 | Issue | Add Comment, Create, Get, Get Comments, Get Many, Update |
 
 - Issues belong to a **model**, so issue operations ask for the project and then the model. The model list shows one entry per imported version, named by branch and date.
 - **Upload** puts a file into WIP. With "Add Version if Name Exists", a file with the same name in the same folder gets a new version.
 
 - **Generate** draws into Documents as PDF and DXF. With "Keep Updated", Converge redraws the set when a new model version arrives. Download a drawing with Document → Download.
+
+- **Clash Check → Run** takes one or more rules, each with a selector such as `IfcWall`, and can compare two models. With "One Item per Clash" each clash has a `clash_key` for **Review**.
+- **IDS files** belong to one model version.
 
 ## Trigger
 
@@ -42,7 +47,7 @@ The first check only takes stock. A change that is undone between two checks is 
 
 ## Not covered yet
 
-Clash checks, IDS checks, reports and transmittals.
+Reports and transmittals.
 
 ## Develop
 

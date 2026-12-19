@@ -9,6 +9,7 @@ import type {
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import { handlers } from './actions';
+import { clashProperties, idsProperties } from './descriptions/check';
 import { documentProperties } from './descriptions/document';
 import { drawingProperties } from './descriptions/drawing';
 import { issueProperties } from './descriptions/issue';
@@ -23,7 +24,7 @@ export class ConvergeSpeckle implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Work with documents, drawings and issues in Converge (converge.ing)',
+		description: 'Work with documents, drawings, issues and checks in Converge (converge.ing)',
 		defaults: { name: 'Converge Speckle' },
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
@@ -36,8 +37,10 @@ export class ConvergeSpeckle implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				options: [
+					{ name: 'Clash Check', value: 'clash' },
 					{ name: 'Document', value: 'document' },
 					{ name: 'Drawing', value: 'drawing' },
+					{ name: 'IDS Check', value: 'ids' },
 					{ name: 'Issue', value: 'issue' },
 					{ name: 'Model', value: 'model' },
 					{ name: 'Project', value: 'project' },
@@ -48,6 +51,8 @@ export class ConvergeSpeckle implements INodeType {
 			...modelProperties,
 			...documentProperties,
 			...drawingProperties,
+			...clashProperties,
+			...idsProperties,
 			...issueProperties,
 		],
 	};
@@ -59,6 +64,7 @@ export class ConvergeSpeckle implements INodeType {
 			searchDocuments: methods.searchDocuments,
 		},
 		loadOptions: {
+			getIdsFiles: methods.getIdsFiles,
 			getStoreys: methods.getStoreys,
 			getTopicTypes: methods.getTopicTypes,
 			getTopicStatuses: methods.getTopicStatuses,

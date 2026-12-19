@@ -195,3 +195,52 @@ test('sections alone ask for no storeys, and a failed job is an error', async ()
 		/no geometry/,
 	);
 });
+
+const rules = { rule: [{ selectorA: ' IfcWall ', selectorB: '', mode: 'collision' }, { selectorA: '' }] };
+const finished = {
+	status: 'complete',
+	result: { rules: [{ name: 'r1', clashes: [{ clash_key: 'k1' }, { clash_key: 'k2' }] }] },
+};
+const checkServer = (r) => (r.url.endsWith('/status') ? finished : { job_id: 'j1' });
+
+test('a clash check sends the usable rules, waits and can split the clashes', async () => {
+	const params = { resource: 'clash', operation: 'run', rules, wait: true, split: true };
+	const { ctx, items } = await run(params, checkServer);
+	assert.deepStrictEqual(ctx.requests[0].body, {
+		rules: [{ mode: 'collision', selector_a: 'IfcWall' }],
+	});
+	assert.deepStrictEqual(
+		items.map((i) => [i.json.rule, i.json.clash_key]),
+		[
+			['r1', 'k1'],
+			['r1', 'k2'],
+		],
+	);
+	await assert.rejects(run({ ...params, rules: {} }, checkServer), /Selector A/);
+});
+
+test('a review sends the keys, and stores a note only when one is given', async () => {
+	const params = { resource: 'clash', operation: 'review', clashKeys: 'k1, k2,' };
+	const { ctx } = await run({ ...params, reviewFields: { status: 'accepted', note: 'ok' } });
+	assert.deepStrictEqual(ctx.requests[0].body, {
+		model_id: 'm1',
+		clash_keys: ['k1', 'k2'],
+		status: 'accepted',
+		note: 'ok',
+		set_note: true,
+	});
+});
+
+test('failed elements of an IDS report become items', async () => {
+	const report = {
+		specifications: [
+			{ name: 's', requirements: [{ description: 'd', failed_entities: [{ global_id: 'g' }] }] },
+		],
+	};
+	const params = { resource: 'ids', operation: 'run', specId: 'x', wait: true, split: true };
+	const { ctx, items } = await run(params, (r) =>
+		r.url.endsWith('/status') ? { status: 'complete', result: report } : { job_id: 'j1' },
+	);
+	assert.deepStrictEqual(ctx.requests[0].body, { spec_id: 'x' });
+	assert.deepStrictEqual(items[0].json, { specification: 's', requirement: 'd', global_id: 'g' });
+});

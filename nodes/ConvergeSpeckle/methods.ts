@@ -80,6 +80,17 @@ export async function getStoreys(this: ILoadOptionsFunctions): Promise<INodeProp
 	}));
 }
 
+export async function getIdsFiles(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const model = current(this, 'modelId');
+	if (!model) return [];
+	const rows = (await convergeRequest(
+		this,
+		'GET',
+		`${API}/models/${model}/ids-specs`,
+	)) as IDataObject[];
+	return rows.map((r) => ({ name: String(r.filename), value: String(r.spec_id) }));
+}
+
 /** The values a model allows for an issue field (BCF extensions). */
 async function extension(ctx: ILoadOptionsFunctions, key: string): Promise<INodePropertyOptions[]> {
 	const model = current(ctx, 'modelId');

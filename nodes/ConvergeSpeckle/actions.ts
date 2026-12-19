@@ -93,27 +93,27 @@ async function fileResult(
 const drawings = (ctx: IExecuteFunctions, i: number) =>
 	`${API}/models/${id(ctx, i, 'modelId')}/drawings`;
 
-/** Waits for a drawing job, which Converge runs in the background. */
-async function finishedDrawings(
+/** Waits for a job which Converge runs in the background. */
+async function finishedJob(
 	ctx: IExecuteFunctions,
 	i: number,
-	jobId: string,
+	what: string,
+	path: string,
 	seconds: number,
 ): Promise<IDataObject> {
-	const path = `${drawings(ctx, i)}/${encodeURIComponent(jobId)}/status`;
 	const deadline = Date.now() + seconds * 1000;
 	for (;;) {
 		const job = (await convergeRequest(ctx, 'GET', path)) as IDataObject;
 		if (job.status === 'complete') return job;
 		if (job.status === 'failed') {
-			throw new NodeOperationError(ctx.getNode(), `Drawing failed: ${job.error}`, {
+			throw new NodeOperationError(ctx.getNode(), `The ${what} failed: ${job.error}`, {
 				itemIndex: i,
 			});
 		}
 		if (Date.now() >= deadline) {
 			throw new NodeOperationError(
 				ctx.getNode(),
-				`The drawings were not finished after ${seconds} s (job ${jobId} is still running)`,
+				`The ${what} was not finished after ${seconds} s. It may still be running.`,
 				{ itemIndex: i },
 			);
 		}
@@ -145,7 +145,13 @@ async function generateDrawings(ctx: IExecuteFunctions, i: number): Promise<IDat
 		body: { ...choices, storeys },
 	})) as IDataObject;
 	const result = param<boolean>(ctx, i, 'wait')
-		? await finishedDrawings(ctx, i, String(started.job_id), Number(timeout ?? 600))
+		? await finishedJob(
+				ctx,
+				i,
+				'drawing run',
+				`${path}/${encodeURIComponent(String(started.job_id))}/status`,
+				Number(timeout ?? 600),
+			)
 		: started;
 	if (keepUpdated) {
 		// No storeys in a drawing set means every storey, including ones a later version adds.
@@ -154,6 +160,79 @@ async function generateDrawings(ctx: IExecuteFunctions, i: number): Promise<IDat
 		});
 	}
 	return result;
+}
+
+const checks = (ctx: IExecuteFunctions, i: number, kind: 'clash' | 'ids') =>
+	`${API}/models/${id(ctx, i, 'modelId')}/${kind}-check`;
+
+/** Starts a check and, unless told otherwise, waits for its result. */
+async function runCheck(
+	ctx: IExecuteFunctions,
+	i: number,
+	kind: 'clash' | 'ids',
+	body: IDataObject,
+): Promise<IDataObject> {
+	const path = checks(ctx, i, kind);
+	const started = (await convergeRequest(ctx, 'POST', path, { body })) as IDataObject;
+	if (!param<boolean>(ctx, i, 'wait')) return started;
+	return finishedJob(
+		ctx,
+		i,
+		kind === 'clash' ? 'clash check' : 'IDS check',
+		`${path}/${encodeURIComponent(String(started.job_id))}/status`,
+		param<number>(ctx, i, 'timeout', 600),
+	);
+}
+
+/** The id of the compare model, or nothing when the model is checked against itself. */
+const compareWith = (ctx: IExecuteFunctions, i: number) =>
+	String(ctx.getNodeParameter('compareModelId', i, '', { extractValue: true }) ?? '').trim();
+
+const compareQuery = (ctx: IExecuteFunctions, i: number) => {
+	const other = compareWith(ctx, i);
+	return other ? { compare_model_id: other } : {};
+};
+
+/** With "One Item per Clash", the clashes of a finished check, each naming its rule. */
+function clashes(ctx: IExecuteFunctions, i: number, answer: IDataObject): Result {
+	const result = answer.result as IDataObject | undefined;
+	if (!param<boolean>(ctx, i, 'split') || !result) return answer;
+	return (result.rules as IDataObject[]).flatMap((rule) =>
+		((rule.clashes as IDataObject[]) ?? []).map((clash) => ({ rule: rule.name, ...clash })),
+	);
+}
+
+/** With "One Item per Failure", each element that failed a requirement. */
+function failures(ctx: IExecuteFunctions, i: number, answer: IDataObject): Result {
+	const report = answer.result as IDataObject | undefined;
+	if (!param<boolean>(ctx, i, 'split') || !report) return answer;
+	return ((report.specifications as IDataObject[]) ?? []).flatMap((spec) =>
+		((spec.requirements as IDataObject[]) ?? []).flatMap((requirement) =>
+			((requirement.failed_entities as IDataObject[]) ?? []).map((entity) => ({
+				specification: spec.name,
+				requirement: requirement.description,
+				...entity,
+			})),
+		),
+	);
+}
+
+async function runClashCheck(ctx: IExecuteFunctions, i: number): Promise<Result> {
+	const rows = (param<IDataObject>(ctx, i, 'rules', {}).rule as IDataObject[]) ?? [];
+	const rules = rows
+		.filter((row) => String(row.selectorA ?? '').trim())
+		.map(({ selectorA, selectorB, ...rest }) =>
+			compact({
+				...rest,
+				selector_a: String(selectorA).trim(),
+				selector_b: String(selectorB ?? '').trim(),
+			}),
+		);
+	if (!rules.length) {
+		throw new NodeOperationError(ctx.getNode(), 'Add a rule with a Selector A', { itemIndex: i });
+	}
+	const body = { rules, ...compareQuery(ctx, i) };
+	return clashes(ctx, i, await runCheck(ctx, i, 'clash', body));
 }
 
 /** The pages of a BCF collection, up to the chosen limit. */
@@ -259,6 +338,58 @@ export const handlers: Record<string, Handler> = {
 		const query = `format=${format}${model ? `&model=${encodeURIComponent(model)}` : ''}`;
 		const path = `${API}/projects/${id(ctx, i, 'projectId')}/drawings/register?${query}`;
 		return fileResult(ctx, i, path, `drawing-register.${format}`);
+	},
+
+	'clash:run': runClashCheck,
+	'clash:getJob': async (ctx, i) =>
+		clashes(
+			ctx,
+			i,
+			await convergeRequest(ctx, 'GET', `${checks(ctx, i, 'clash')}/${id(ctx, i, 'jobId')}/status`),
+		),
+	'clash:getRuns': async (ctx, i) => {
+		const path = `${API}/models/${id(ctx, i, 'modelId')}/clash-runs`;
+		const rows = await convergeRequest(ctx, 'GET', path, { qs: compareQuery(ctx, i) });
+		return limited(ctx, i, rows as IDataObject[]);
+	},
+	'clash:getRun': async (ctx, i) => {
+		const path = `${API}/models/${id(ctx, i, 'modelId')}/clash-runs/${id(ctx, i, 'runId')}`;
+		return clashes(ctx, i, await convergeRequest(ctx, 'GET', path, { qs: compareQuery(ctx, i) }));
+	},
+	'clash:review': (ctx, i) => {
+		const fields = compact(param<IDataObject>(ctx, i, 'reviewFields', {}));
+		return convergeRequest(ctx, 'PUT', `${API}/clash-reviews`, {
+			body: {
+				model_id: decodeURIComponent(id(ctx, i, 'modelId')),
+				...compareQuery(ctx, i),
+				clash_keys: param<string>(ctx, i, 'clashKeys')
+					.split(',')
+					.map((key) => key.trim())
+					.filter(Boolean),
+				...fields,
+				// A note is only stored when the server is told to.
+				...(fields.note ? { set_note: true } : {}),
+			},
+		});
+	},
+
+	'ids:getFiles': (ctx, i) =>
+		convergeRequest(ctx, 'GET', `${API}/models/${id(ctx, i, 'modelId')}/ids-specs`),
+	'ids:upload': async (ctx, i) =>
+		send(ctx, `${API}/models/${id(ctx, i, 'modelId')}/ids-specs`, await inputFile(ctx, i)),
+	'ids:run': async (ctx, i) => {
+		const body = { spec_id: param<string>(ctx, i, 'specId') };
+		return failures(ctx, i, await runCheck(ctx, i, 'ids', body));
+	},
+	'ids:getJob': async (ctx, i) =>
+		failures(
+			ctx,
+			i,
+			await convergeRequest(ctx, 'GET', `${checks(ctx, i, 'ids')}/${id(ctx, i, 'jobId')}/status`),
+		),
+	'ids:getLatest': async (ctx, i) => {
+		const latest = await convergeRequest(ctx, 'GET', `${checks(ctx, i, 'ids')}/latest`);
+		return (latest as IDataObject).files as IDataObject[];
 	},
 
 	'issue:getAll': (ctx, i) => collection(ctx, i, topics(ctx, i)),
