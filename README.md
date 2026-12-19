@@ -21,6 +21,7 @@ The node acts as that person, with their project roles.
 | Drawing | Generate (floor plans, sections, elevations), Get Job, Get Many, Get Register (PDF or XLSX) |
 | Clash Check | Run, Get Job, Get Runs, Get Run, Review (accept or reopen) |
 | IDS Check | Upload File, Get Files, Run, Get Job, Get Latest Results |
+| Report | Generate (PDF, DOCX or XLSX; return the file or save it to Documents), Get Types |
 | Issue | Add Comment, Create, Get, Get Comments, Get Many, Update |
 
 - Issues belong to a **model**, so issue operations ask for the project and then the model. The model list shows one entry per imported version, named by branch and date.
@@ -47,7 +48,7 @@ The first check only takes stock. A change that is undone between two checks is 
 
 ## Not covered yet
 
-Reports and transmittals.
+Transmittals.
 
 ## Develop
 

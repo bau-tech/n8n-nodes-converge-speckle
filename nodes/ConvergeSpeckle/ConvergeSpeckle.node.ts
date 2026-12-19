@@ -14,6 +14,7 @@ import { documentProperties } from './descriptions/document';
 import { drawingProperties } from './descriptions/drawing';
 import { issueProperties } from './descriptions/issue';
 import { modelProperties, projectProperties } from './descriptions/project';
+import { reportProperties } from './descriptions/report';
 import * as methods from './methods';
 
 export class ConvergeSpeckle implements INodeType {
@@ -44,6 +45,7 @@ export class ConvergeSpeckle implements INodeType {
 					{ name: 'Issue', value: 'issue' },
 					{ name: 'Model', value: 'model' },
 					{ name: 'Project', value: 'project' },
+					{ name: 'Report', value: 'report' },
 				],
 				default: 'project',
 			},
@@ -53,6 +55,7 @@ export class ConvergeSpeckle implements INodeType {
 			...drawingProperties,
 			...clashProperties,
 			...idsProperties,
+			...reportProperties,
 			...issueProperties,
 		],
 	};
@@ -65,6 +68,7 @@ export class ConvergeSpeckle implements INodeType {
 		},
 		loadOptions: {
 			getIdsFiles: methods.getIdsFiles,
+			getReportTypes: methods.getReportTypes,
 			getStoreys: methods.getStoreys,
 			getTopicTypes: methods.getTopicTypes,
 			getTopicStatuses: methods.getTopicStatuses,

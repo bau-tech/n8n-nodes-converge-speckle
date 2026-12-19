@@ -3,12 +3,90 @@ import type { INodeProperties } from 'n8n-workflow';
 import { modelLocator, paging, projectLocator, show, text } from './common';
 
 /** The second model of a check between two models. */
-const compareModel = (displayOptions: INodeProperties['displayOptions']): INodeProperties => ({
+export const compareModel = (displayOptions: INodeProperties['displayOptions']): INodeProperties => ({
 	...modelLocator(displayOptions),
 	displayName: 'Compare With Model',
 	name: 'compareModelId',
 	required: false,
 	description: 'Leave empty to check the model against itself',
+});
+
+export const clashRulesField = (
+	displayOptions: INodeProperties['displayOptions'],
+): INodeProperties => ({
+	displayName: 'Rules',
+	name: 'rules',
+	type: 'fixedCollection',
+	typeOptions: { multipleValues: true },
+	placeholder: 'Add Rule',
+	default: { rule: [{ selectorA: 'IfcElement', mode: 'collision' }] },
+	displayOptions,
+	options: [
+		{
+			displayName: 'Rule',
+			name: 'rule',
+			values: [
+				{
+					displayName: 'Clearance (M)',
+					name: 'clearance',
+					type: 'number',
+					default: 0.1,
+					description: 'The minimum distance, used by the Clearance mode',
+				},
+				{
+					displayName: 'Mode',
+					name: 'mode',
+					type: 'options',
+					options: [
+						{ name: 'Clearance (Minimum Distance)', value: 'clearance' },
+						{ name: 'Collision (Overlapping Solids)', value: 'collision' },
+						{ name: 'Duplicates (Same Element Twice)', value: 'duplicates' },
+						{ name: 'Intersection (Crossing Faces)', value: 'intersection' },
+					],
+					default: 'collision',
+				},
+				{ displayName: 'Name', name: 'name', type: 'string', default: '' },
+				{
+					displayName: 'Selector A',
+					name: 'selectorA',
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. IfcWall',
+					description: 'IFC classes or an IfcOpenShell selector for the first group',
+				},
+				{
+					displayName: 'Selector B',
+					name: 'selectorB',
+					type: 'string',
+					default: '',
+					placeholder: 'e.g. IfcPipeSegment',
+					description: 'The second group. Leave empty to check group A against itself.',
+				},
+				{
+					displayName: 'Tolerance (M)',
+					name: 'tolerance',
+					type: 'number',
+					typeOptions: { numberPrecision: 3 },
+					default: 0.01,
+					description: 'Used by the Intersection and Duplicates modes',
+				},
+			],
+		},
+	],
+});
+
+export const idsFileField = (
+	displayOptions: INodeProperties['displayOptions'],
+): INodeProperties => ({
+	displayName: 'IDS File Name or ID',
+	name: 'specId',
+	type: 'options',
+	typeOptions: { loadOptionsMethod: 'getIdsFiles', loadOptionsDependsOn: ['modelId.value'] },
+	required: true,
+	default: '',
+	description:
+		'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+	displayOptions,
 });
 
 function waitFields(resource: string): INodeProperties[] {
@@ -52,67 +130,7 @@ export const clashProperties: INodeProperties[] = [
 	projectLocator(show('clash')),
 	modelLocator(show('clash')),
 	compareModel(show('clash', ['getRun', 'getRuns', 'review', 'run'])),
-	{
-		displayName: 'Rules',
-		name: 'rules',
-		type: 'fixedCollection',
-		typeOptions: { multipleValues: true },
-		placeholder: 'Add Rule',
-		default: { rule: [{ selectorA: 'IfcElement', mode: 'collision' }] },
-		displayOptions: show('clash', ['run']),
-		options: [
-			{
-				displayName: 'Rule',
-				name: 'rule',
-				values: [
-					{
-						displayName: 'Clearance (M)',
-						name: 'clearance',
-						type: 'number',
-						default: 0.1,
-						description: 'The minimum distance, used by the Clearance mode',
-					},
-					{
-						displayName: 'Mode',
-						name: 'mode',
-						type: 'options',
-						options: [
-							{ name: 'Clearance (Minimum Distance)', value: 'clearance' },
-							{ name: 'Collision (Overlapping Solids)', value: 'collision' },
-							{ name: 'Duplicates (Same Element Twice)', value: 'duplicates' },
-							{ name: 'Intersection (Crossing Faces)', value: 'intersection' },
-						],
-						default: 'collision',
-					},
-					{ displayName: 'Name', name: 'name', type: 'string', default: '' },
-					{
-						displayName: 'Selector A',
-						name: 'selectorA',
-						type: 'string',
-						default: '',
-						placeholder: 'e.g. IfcWall',
-						description: 'IFC classes or an IfcOpenShell selector for the first group',
-					},
-					{
-						displayName: 'Selector B',
-						name: 'selectorB',
-						type: 'string',
-						default: '',
-						placeholder: 'e.g. IfcPipeSegment',
-						description: 'The second group. Leave empty to check group A against itself.',
-					},
-					{
-						displayName: 'Tolerance (M)',
-						name: 'tolerance',
-						type: 'number',
-						typeOptions: { numberPrecision: 3 },
-						default: 0.01,
-						description: 'Used by the Intersection and Duplicates modes',
-					},
-				],
-			},
-		],
-	},
+	clashRulesField(show('clash', ['run'])),
 	...waitFields('clash'),
 	text('Job ID', 'jobId', show('clash', ['getJob'])),
 	text('Run ID', 'runId', show('clash', ['getRun'])),
@@ -170,17 +188,7 @@ export const idsProperties: INodeProperties[] = [
 	},
 	projectLocator(show('ids')),
 	modelLocator(show('ids')),
-	{
-		displayName: 'IDS File Name or ID',
-		name: 'specId',
-		type: 'options',
-		typeOptions: { loadOptionsMethod: 'getIdsFiles', loadOptionsDependsOn: ['modelId.value'] },
-		required: true,
-		default: '',
-		description:
-			'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
-		displayOptions: show('ids', ['run']),
-	},
+	idsFileField(show('ids', ['run'])),
 	...waitFields('ids'),
 	text('Job ID', 'jobId', show('ids', ['getJob'])),
 	{

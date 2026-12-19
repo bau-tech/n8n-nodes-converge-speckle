@@ -244,3 +244,30 @@ test('failed elements of an IDS report become items', async () => {
 	assert.deepStrictEqual(ctx.requests[0].body, { spec_id: 'x' });
 	assert.deepStrictEqual(items[0].json, { specification: 's', requirement: 'd', global_id: 'g' });
 });
+
+const report = { resource: 'report', operation: 'generate', format: 'pdf', store: false };
+const file = () => ({ body: Buffer.from('%PDF'), headers: { 'content-type': 'application/pdf' } });
+
+test('a report comes back as a file, asked for with only what its type needs', async () => {
+	const { ctx, items } = await run({ ...report, reportType: 'documents', specId: 'x' }, file);
+	assert.deepStrictEqual(JSON.parse(ctx.requests[0].body), {
+		report_type: 'documents',
+		stream_id: 'p1',
+		output_format: 'pdf',
+	});
+	assert.strictEqual(items[0].json.fileName, 'documents-report.pdf');
+});
+
+test('a saved report is uploaded to the folder, and a model report needs a model', async () => {
+	const params = { ...report, reportType: 'walls', store: true, folderPath: '/reports/' };
+	const { ctx } = await run(params, () => ({ doc_id: 'd' }));
+	assert.deepStrictEqual(ctx.requests[0].body, {
+		report_type: 'walls',
+		stream_id: 'p1',
+		model_id: 'm1',
+		output_format: 'pdf',
+		upload: true,
+		folder_path: 'reports',
+	});
+	await assert.rejects(run({ ...params, modelId: '' }, file), /Choose a model/);
+});

@@ -74,8 +74,13 @@ async function fileResult(
 	i: number,
 	path: string,
 	fallbackName: string,
+	body?: IDataObject,
 ): Promise<INodeExecutionData> {
-	const response = await convergeRequest(ctx, 'GET', path, {
+	const response = await convergeRequest(ctx, body ? 'POST' : 'GET', path, {
+		// Sent as text, since the answer is not to be read as JSON.
+		...(body
+			? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }
+			: {}),
 		json: false,
 		encoding: 'arraybuffer',
 		returnFullResponse: true,
@@ -217,7 +222,8 @@ function failures(ctx: IExecuteFunctions, i: number, answer: IDataObject): Resul
 	);
 }
 
-async function runClashCheck(ctx: IExecuteFunctions, i: number): Promise<Result> {
+/** The rules entered for a clash check, as the server names them. */
+function clashRules(ctx: IExecuteFunctions, i: number): IDataObject[] {
 	const rows = (param<IDataObject>(ctx, i, 'rules', {}).rule as IDataObject[]) ?? [];
 	const rules = rows
 		.filter((row) => String(row.selectorA ?? '').trim())
@@ -231,8 +237,44 @@ async function runClashCheck(ctx: IExecuteFunctions, i: number): Promise<Result>
 	if (!rules.length) {
 		throw new NodeOperationError(ctx.getNode(), 'Add a rule with a Selector A', { itemIndex: i });
 	}
-	const body = { rules, ...compareQuery(ctx, i) };
+	return rules;
+}
+
+async function runClashCheck(ctx: IExecuteFunctions, i: number): Promise<Result> {
+	const body = { rules: clashRules(ctx, i), ...compareQuery(ctx, i) };
 	return clashes(ctx, i, await runCheck(ctx, i, 'clash', body));
+}
+
+async function generateReport(ctx: IExecuteFunctions, i: number): Promise<Result> {
+	const type = param<string>(ctx, i, 'reportType');
+	const format = param<string>(ctx, i, 'format');
+	const store = param<boolean>(ctx, i, 'store');
+	const forProject = type === 'documents' || type === 'meeting';
+	const model = forProject
+		? ''
+		: String(ctx.getNodeParameter('modelId', i, '', { extractValue: true }) ?? '').trim();
+	if (!forProject && !model) {
+		throw new NodeOperationError(ctx.getNode(), 'Choose a model for this report', {
+			itemIndex: i,
+		});
+	}
+	const body = compact({
+		report_type: type,
+		stream_id: decodeURIComponent(id(ctx, i, 'projectId')),
+		model_id: model,
+		output_format: format,
+		filename: param<string>(ctx, i, 'fileName', '').trim(),
+		compared_model_id: type === 'changes' || type === 'clashes' ? compareWith(ctx, i) : '',
+		rules: type === 'clashes' ? clashRules(ctx, i) : undefined,
+		spec_id: type === 'ids' ? param<string>(ctx, i, 'specId') : '',
+		since: type === 'meeting' ? param<string>(ctx, i, 'since', '').slice(0, 10) : '',
+	});
+	const path = `${API}/reports/generate`;
+	if (!store) return fileResult(ctx, i, path, `${type}-report.${format}`, body);
+	const folder = param<string>(ctx, i, 'folderPath', '').replace(/^\/+|\/+$/g, '');
+	return convergeRequest(ctx, 'POST', path, {
+		body: { ...body, upload: true, ...(folder ? { folder_path: folder } : {}) },
+	});
 }
 
 /** The pages of a BCF collection, up to the chosen limit. */
@@ -391,6 +433,9 @@ export const handlers: Record<string, Handler> = {
 		const latest = await convergeRequest(ctx, 'GET', `${checks(ctx, i, 'ids')}/latest`);
 		return (latest as IDataObject).files as IDataObject[];
 	},
+
+	'report:generate': generateReport,
+	'report:getTypes': (ctx) => convergeRequest(ctx, 'GET', `${API}/reports/types`),
 
 	'issue:getAll': (ctx, i) => collection(ctx, i, topics(ctx, i)),
 	'issue:get': (ctx, i) => convergeRequest(ctx, 'GET', oneTopic(ctx, i)),

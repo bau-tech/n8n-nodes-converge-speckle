@@ -91,6 +91,19 @@ export async function getIdsFiles(this: ILoadOptionsFunctions): Promise<INodePro
 	return rows.map((r) => ({ name: String(r.filename), value: String(r.spec_id) }));
 }
 
+export async function getReportTypes(
+	this: ILoadOptionsFunctions,
+): Promise<INodePropertyOptions[]> {
+	const rows = (await convergeRequest(this, 'GET', `${API}/reports/types`)) as IDataObject[];
+	return (
+		rows
+			// Needs elements picked in the 3D viewer.
+			.filter((r) => r.report_type !== 'selection')
+			.map((r) => ({ name: String(r.label), value: String(r.report_type) }))
+			.sort((a, b) => a.name.localeCompare(b.name))
+	);
+}
+
 /** The values a model allows for an issue field (BCF extensions). */
 async function extension(ctx: ILoadOptionsFunctions, key: string): Promise<INodePropertyOptions[]> {
 	const model = current(ctx, 'modelId');
