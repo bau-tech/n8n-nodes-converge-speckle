@@ -4,7 +4,15 @@
 	"description": "n8n community node for Converge (converge.ing, Speckle based): documents, drawings, clash and IDS checks, reports, transmittals and BCF issues",
 	"license": "MIT",
 	"author": {
-		"name": "bau-tech"
+		"name": "Eugen Chladny"
+	},
+	"homepage": "https://github.com/bau-tech/n8n-nodes-converge-speckle#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/bau-tech/n8n-nodes-converge-speckle.git"
+	},
+	"bugs": {
+		"url": "https://github.com/bau-tech/n8n-nodes-converge-speckle/issues"
 	},
 	"keywords": [
 		"n8n-community-node-package",

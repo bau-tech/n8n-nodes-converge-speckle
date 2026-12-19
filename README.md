@@ -6,7 +6,9 @@ Using the IFC-based next.converge.ing instead? That is a separate package, [`n8n
 
 ## Install
 
-The package is not on npm yet. On the machine that runs n8n (Node.js 20.19 or newer):
+In n8n, open **Settings > Community Nodes > Install** and enter `n8n-nodes-converge-speckle`.
+
+To run it from source instead, on the machine that runs n8n (Node.js 20.19 or newer):
 
 ```bash
 mkdir -p ~/n8n-custom-nodes && cd ~/n8n-custom-nodes
